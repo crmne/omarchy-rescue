@@ -1,23 +1,84 @@
 name: Scheduled build
 
-# Twice a month, and by hand: move omarchy-iso to its newest commit, build the
-# ISO from today's packages, and boot it to check that the rescue console comes
-# up and the agents start. A failure fails the run, and GitHub emails about
-# it. When everything passes and omarchy-iso moved, it opens a pull request
-# with the update; releasing stays a person's job, with hand-written notes.
+# Daily check, and by hand: when omarchy-iso has new commits (or on the 1st and
+# 15th of the month to test fresh upstream packages and agents), build the ISO
+# from today's online repos, check its size, and boot-test it. A failure fails
+# the run so GitHub notifies you. When everything passes and omarchy-iso moved,
+# it opens (or updates) a single pull request with the submodule update, the
+# verified agent versions, and a link to the tested ISO artifact. Releasing
+# stays manual, with hand-written notes.
 
 on:
   schedule:
-    - cron: "0 6 1,15 * *"
+    - cron: "0 6 * * *"
   workflow_dispatch:
 
-permissions:
-  contents: write
-  pull-requests: write
+permissions: {}
 
 jobs:
-  build:
+  check:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      should_build: ${{ steps.upstream.outputs.should_build }}
+      moved: ${{ steps.upstream.outputs.moved }}
+      old: ${{ steps.upstream.outputs.old }}
+      new: ${{ steps.upstream.outputs.new }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 1
+
+      - name: Check for omarchy-iso updates
+        id: upstream
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          old=$(git ls-tree HEAD omarchy-iso | awk '{print $3}')
+          new=$(git ls-remote https://github.com/omacom/omarchy-iso.git refs/heads/quattro | awk '{print $1}')
+          if [[ -z $old || -z $new ]]; then
+            echo "::error::Could not determine omarchy-iso commits (old='$old', new='$new')"
+            exit 1
+          fi
+          moved=false
+          [[ $old != "$new" ]] && moved=true
+
+          # Skip if an update PR already points at this exact commit, unless
+          # triggered manually or on the 1st/15th package refresh check.
+          day=$(date -u +%d)
+          should_build=false
+          if [[ $EVENT_NAME == workflow_dispatch || $day == 01 || $day == 15 ]]; then
+            should_build=true
+          elif [[ $moved == true ]]; then
+            pr_commit=$(git ls-remote origin refs/heads/update-omarchy-iso | awk '{print $1}')
+            if [[ -n $pr_commit ]]; then
+              git fetch --quiet --depth=1 origin update-omarchy-iso
+              pr_iso=$(git ls-tree FETCH_HEAD omarchy-iso | awk '{print $3}')
+              if [[ $pr_iso == "$new" ]]; then
+                echo "update-omarchy-iso PR already tests ${new:0:7}; skipping."
+              else
+                should_build=true
+              fi
+            else
+              should_build=true
+            fi
+          else
+            echo "omarchy-iso is up to date at ${new:0:7}; skipping build."
+          fi
+
+          echo "old=$old" >> "$GITHUB_OUTPUT"
+          echo "new=$new" >> "$GITHUB_OUTPUT"
+          echo "moved=$moved" >> "$GITHUB_OUTPUT"
+          echo "should_build=$should_build" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: check
+    if: needs.check.outputs.should_build == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
     steps:
       # Full history: the build clones archiso using this checkout's copy as a
       # reference, and git refuses a shallow reference repository.
@@ -28,21 +89,21 @@ jobs:
 
       - name: Move omarchy-iso to its newest commit
         id: upstream
+        env:
+          OLD: ${{ needs.check.outputs.old }}
+          NEW: ${{ needs.check.outputs.new }}
         run: |
-          old=$(git -C omarchy-iso rev-parse HEAD)
-          git submodule update --remote omarchy-iso
-          new=$(git -C omarchy-iso rev-parse HEAD)
+          git -C omarchy-iso fetch origin quattro
+          git -C omarchy-iso checkout --detach "$NEW"
           # Stage it, or the build's own submodule update puts it back, and
           # check out omarchy-iso's archiso at the commit omarchy-iso pins.
           git add omarchy-iso
           git -C omarchy-iso submodule update --init --recursive
-          echo "old=$old" >> "$GITHUB_OUTPUT"
-          echo "new=$new" >> "$GITHUB_OUTPUT"
-          if [[ $old == "$new" ]]; then
-            echo "omarchy-iso is up to date at ${new:0:7}."
+          if [[ $OLD == "$NEW" ]]; then
+            echo "omarchy-iso is up to date at ${NEW:0:7} (building with today's packages and agents)."
           else
-            echo "omarchy-iso moves from ${old:0:7} to ${new:0:7}:"
-            git -C omarchy-iso log --oneline "$old..$new"
+            echo "omarchy-iso moves from ${OLD:0:7} to ${NEW:0:7}:"
+            git -C omarchy-iso log --oneline "$OLD..$NEW"
           fi
 
       - name: Free disk space
@@ -50,6 +111,19 @@ jobs:
 
       - name: Build the ISO
         run: bin/omarchy-rescue-make
+
+      - name: Check ISO size
+        id: iso
+        run: |
+          iso=$(ls release/*.iso)
+          size=$(stat -c %s "$iso")
+          size_mib=$((size / 1024 / 1024))
+          echo "$iso is ${size_mib} MiB"
+          if (( size >= 2 * 1024 * 1024 * 1024 )); then
+            echo "::error::$iso is ${size_mib} MiB, which exceeds GitHub's 2 GiB release asset limit"
+            exit 1
+          fi
+          echo "size_mib=$size_mib" >> "$GITHUB_OUTPUT"
 
       - name: Boot it and check the rescue console and the agents
         run: |
@@ -59,7 +133,8 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-          test/boot-smoke.py release/*.iso
+          set -o pipefail
+          test/boot-smoke.py release/*.iso | tee smoke.log
 
       - name: Keep the ISO for a week
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -68,31 +143,45 @@ jobs:
           path: release/*.iso
           retention-days: 7
 
-      - name: Open a pull request with the omarchy-iso update
-        if: steps.upstream.outputs.old != steps.upstream.outputs.new
+      - name: Open or update pull request with the omarchy-iso update
+        if: needs.check.outputs.moved == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          OLD: ${{ steps.upstream.outputs.old }}
-          NEW: ${{ steps.upstream.outputs.new }}
+          OLD: ${{ needs.check.outputs.old }}
+          NEW: ${{ needs.check.outputs.new }}
+          SIZE_MIB: ${{ steps.iso.outputs.size_mib }}
         run: |
-          branch="update-omarchy-iso-${NEW:0:7}"
-          if git ls-remote --exit-code --heads origin "$branch" >/dev/null; then
-            echo "A pull request for ${NEW:0:7} is already open."
-            exit 0
-          fi
+          branch="update-omarchy-iso"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git switch -c "$branch"
+          git switch -C "$branch"
           git commit -m "Update omarchy-iso to ${NEW:0:7}"
-          git push origin "$branch"
+          git push --force origin "$branch"
+
+          count=$(git -C omarchy-iso rev-list --count "$OLD..$NEW")
           {
-            echo "omarchy-iso moves from \`${OLD:0:7}\` to \`${NEW:0:7}\`:"
+            echo "omarchy-iso moves from \`${OLD:0:7}\` to \`${NEW:0:7}\` ($count commits):"
             echo
-            git -C omarchy-iso log --format='- %s (%h)' "$OLD..$NEW"
+            git -C omarchy-iso log -n 40 --format='- %s (%h)' "$OLD..$NEW"
+            if (( count > 40 )); then
+              echo "- ...and $((count - 40)) more commits"
+            fi
             echo
-            echo "The ISO built from it booted and passed the smoke test (the rescue console, iwd, Wi-Fi firmware, agents, and rescue helpers are all present)."
-            echo "Download it from this run's artifacts to try it: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo "Built from today's online Arch and Omarchy packages (${SIZE_MIB} MiB) and passed the boot smoke test:"
+            echo
+            echo '```'
+            grep -E '^(AGY|CLAUDE|CODEX|OPENCODE|COPILOT|GEMINI|PI|CONSOLE|IWD|WIFI_FW):' smoke.log || true
+            echo '```'
+            echo
+            echo "Download the tested ISO from this run's artifacts: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
             echo
             echo "Merging doesn't release anything. To release, commit hand-written notes and push a tag."
           } > body.md
-          gh pr create --title "Update omarchy-iso to ${NEW:0:7}" --body-file body.md --head "$branch"
+
+          title="Update omarchy-iso to ${NEW:0:7}"
+          existing=$(gh pr list --head "$branch" --state open --json number -q '.[0].number // empty')
+          if [[ -n $existing ]]; then
+            gh pr edit "$existing" --title "$title" --body-file body.md
+          else
+            gh pr create --title "$title" --body-file body.md --head "$branch"
+          fi
