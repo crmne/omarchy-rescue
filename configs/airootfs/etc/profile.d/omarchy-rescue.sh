@@ -3,6 +3,7 @@
 
 if grep -qw omarchy.rescue /proc/cmdline 2>/dev/null; then
   export OMARCHY_RESCUE=1
+  export NO_BROWSER=true
 
   case $- in
   *i*)

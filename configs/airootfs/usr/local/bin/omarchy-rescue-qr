@@ -63,11 +63,14 @@ def pane_text(pane):
 def device_code(text, link):
     """The short code an agent prints next to its link, to enter on the page the
     link opens or to check against the one shown there."""
-    lines = text.rsplit(link, 1)[-1].splitlines()[:12]
-    for i, line in enumerate(lines):
-        found = DEVICE_CODE.search(line)
-        if found and re.search("code", " ".join(lines[max(0, i - 2) : i + 1]), re.I):
-            return found.group()
+    before, after = text.rsplit(link, 1)
+    # Check lines after the link first (Codex, OpenCode), then lines just
+    # before it (GitHub Copilot / gh device flow).
+    for lines in (after.splitlines()[:12], before.splitlines()[-10:]):
+        for i, line in enumerate(lines):
+            found = DEVICE_CODE.search(line)
+            if found and re.search("code", " ".join(lines[max(0, i - 2) : i + 1]), re.I):
+                return found.group()
     return None
 
 

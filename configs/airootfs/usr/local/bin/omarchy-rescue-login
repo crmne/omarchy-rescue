@@ -5,15 +5,15 @@
 # page on your phone that opens the link and takes the code back
 # (omarchy-rescue-qr, also on C-Space u).
 #
-# Claude Code is started as-is: its first run signs in by itself, and a
-# separate `claude auth login` beforehand doesn't spare that, so it would ask
-# twice. Codex and OpenCode sign in with their own commands first.
+# Claude Code, Gemini CLI, and Pi are started as-is (their interactive UI
+# prints the sign-in link). Antigravity (agy), Codex, OpenCode, and GitHub
+# Copilot sign in with their dedicated headless commands first.
 
 set -euo pipefail
 
 agent=${1:-}
 if [[ -z $agent ]]; then
-  agent=$(gum choose --header "Sign in to which agent?" claude codex opencode)
+  agent=$(gum choose --header "Sign in to which agent?" agy claude codex opencode copilot gemini pi)
 fi
 
 if ! curl -s -m 5 -o /dev/null https://pkgs.omarchy.org; then
@@ -28,7 +28,7 @@ echo
 
 # Watch for the agent's link, then hand it to the phone. Only a link that
 # wasn't on screen before counts, so an old one can't trigger the popup. Five
-# minutes covers Claude Code's first-run questions before its sign-in link.
+# minutes covers interactive first-run questions before the sign-in link.
 links_on_screen() {
   tmux capture-pane -p -J -S -1000 -t "$TMUX_PANE" | { grep -o 'https\?://' || true; } | wc -l
 }
@@ -39,7 +39,7 @@ if [[ -n ${TMUX_PANE:-} ]]; then
     for _ in $(seq 1 600); do
       sleep 0.5
       if (($(links_on_screen) > before)); then
-        sleep 0.5 # let the whole link finish printing
+        sleep 0.5 # let the whole link and any device code finish printing
         tmux display-popup -c "$client" -E -B -w 100% -h 100% "omarchy-rescue-qr '$TMUX_PANE'"
         break
       fi
@@ -50,11 +50,17 @@ if [[ -n ${TMUX_PANE:-} ]]; then
 fi
 
 case $agent in
+agy | antigravity)
+  agent=agy
+  agy login --no-browser
+  ;;
 claude)
   claude
   exit
   ;;
-codex) codex login --device-auth ;;
+codex)
+  codex login --device-auth
+  ;;
 opencode)
   # OpenCode's own account signs in with a device link that carries its code.
   # The command for it changed name between major versions. `opencode auth
@@ -65,8 +71,20 @@ opencode)
     opencode auth login opencode
   fi
   ;;
+copilot)
+  copilot login --device-code
+  ;;
+gemini)
+  NO_BROWSER=true gemini
+  exit
+  ;;
+pi)
+  gum style --foreground 4 "Inside Pi, run /login and pick a provider to trigger the QR sign-in."
+  pi
+  exit
+  ;;
 *)
-  echo "Unknown agent: $agent (expected claude, codex, or opencode)" >&2
+  echo "Unknown agent: $agent (expected agy, claude, codex, opencode, copilot, gemini, or pi)" >&2
   exit 1
   ;;
 esac

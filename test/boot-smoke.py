@@ -24,7 +24,7 @@ KEYS = {
     " ": "spc", "-": "minus", "/": "slash", ".": "dot", "_": "shift-minus", "|": "shift-backslash",
     "=": "equal", ":": "shift-semicolon", ">": "shift-dot", "<": "shift-comma", ";": "semicolon",
     "&": "shift-7", "$": "shift-4", ",": "comma", "{": "shift-bracket_left", "}": "shift-bracket_right",
-    "\n": "ret",
+    "(": "shift-9", ")": "shift-0", "\n": "ret",
 }
 
 FIRMWARE = [
@@ -34,8 +34,17 @@ FIRMWARE = [
 
 HELPERS = "omarchy-rescue omarchy-rescue-login omarchy-rescue-mount omarchy-rescue-qr omarchy-rescue-share omarchy-rescue-keyboard"
 COMMAND = (
-    "clear; { claude --version; codex --version; opencode --version; "
-    "systemctl is-active omarchy-rescue-console; "
+    "clear; { "
+    "echo AGY:$(agy --version); "
+    "echo CLAUDE:$(claude --version); "
+    "echo CODEX:$(codex --version); "
+    "echo OPENCODE:$(opencode --version); "
+    "echo COPILOT:$(copilot --version); "
+    "echo GEMINI:$(gemini --version); "
+    "echo PI:$(pi --version); "
+    "echo CONSOLE:$(systemctl is-active omarchy-rescue-console); "
+    "echo IWD:$(systemctl is-active iwd); "
+    "echo WIFI_FW:$(test -d /usr/lib/firmware/intel/iwlwifi && echo ok || echo missing); "
     f"for h in {HELPERS}; do command -v $h || echo missing $h; done; "
     "echo SMOKE-END; } >/dev/ttyS0 2>&1\n"
 )
@@ -123,14 +132,21 @@ def check(text):
     out = text.split("SMOKE-END")[-2]
     print(out, flush=True)
     problems = []
-    if not re.search(r"\(Claude Code\)", out):
-        problems.append("claude --version")
-    if not re.search(r"^codex-cli \S+", out, re.M):
-        problems.append("codex --version")
-    if not re.search(r"^\d+\.\d+\.\d+\s*$", out, re.M):
-        problems.append("opencode --version")
-    if not re.search(r"^active\s*$", out, re.M):
-        problems.append("the rescue console service is not active")
+    checks = [
+        ("agy --version", r"^AGY:\d+\.\d+\.\d+"),
+        ("claude --version", r"^CLAUDE:.*\(Claude Code\)"),
+        ("codex --version", r"^CODEX:codex-cli \S+"),
+        ("opencode --version", r"^OPENCODE:(?:opencode v?)?\d+\.\d+\.\d+"),
+        ("copilot --version", r"^COPILOT:.*\d+\.\d+\.\d+"),
+        ("gemini --version", r"^GEMINI:.*\d+\.\d+\.\d+"),
+        ("pi --version", r"^PI:.*\d+\.\d+\.\d+"),
+        ("the rescue console service is not active", r"^CONSOLE:active\s*$"),
+        ("iwd is not active", r"^IWD:active\s*$"),
+        ("Wi-Fi firmware is missing", r"^WIFI_FW:ok\s*$"),
+    ]
+    for label, pattern in checks:
+        if not re.search(pattern, out, re.M):
+            problems.append(label)
     problems += re.findall(r"^missing (\S+)", out, re.M)
     if problems:
         sys.exit("Smoke test failed: " + ", ".join(problems))

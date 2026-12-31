@@ -1,8 +1,9 @@
 # Omarchy Rescue
 
 A rescue USB for Omarchy: a live Omarchy console with the rescue tools you'd
-reach for from SystemRescue, and Claude Code, Codex, and OpenCode ready to help
-diagnose and fix a machine that won't boot.
+reach for from SystemRescue, and AI coding agents (Antigravity, Claude Code,
+Codex, OpenCode, GitHub Copilot, Gemini CLI, and Pi) ready to help diagnose
+and fix a machine that won't boot.
 
 https://github.com/user-attachments/assets/3d764e1b-ad15-4686-975d-beed4420f63f
 
@@ -54,17 +55,18 @@ front of the untouched installer; see [Building](#building).
 Boot the rescue entry and you land in a tmux session running Omarchy's shell.
 
 ```
-omarchy-rescue-keyboard change the keyboard layout (it starts as US)
+omarchy-rescue-keyboard change the keyboard layout or variant (starts as US)
 impala                  connect to Wi-Fi (Ethernet just works)
-omarchy-rescue-login    sign in to claude, codex, or opencode
+omarchy-rescue-login    sign in to an agent with a phone QR code
 omarchy-rescue-mount    unlock and mount your Omarchy install at /mnt
 arch-chroot /mnt        run commands inside it
-claude                  describe what's broken
+agy  claude  codex ...  start an agent and describe what's broken
 omarchy-rescue          a menu of all of the above
 ```
 
-`omarchy-rescue-keyboard` with no arguments lets you pick a layout from a
-list; `omarchy-rescue-keyboard de` (or `fr`, `it`, `gb`, ...) sets one
+`omarchy-rescue-keyboard` with no arguments lets you search and pick any
+layout or variant (such as `us (dvorak)`, `us (colemak)`, or `de (nodeadkeys)`);
+`omarchy-rescue-keyboard us dvorak` (or `de`, `fr`, `it`, `gb`, ...) sets one
 directly. The console restarts with it and your session carries on.
 
 The prefix key is **C-Space**, as in Omarchy. **C-Space ?** lists every key
@@ -84,21 +86,22 @@ device. `omarchy-rescue-login` hands that link to your phone: as soon as the
 agent prints it, a QR code pops up. Scan it and you get a page that opens the
 sign-in link. What happens next depends on the agent:
 
-- **Claude Code** wants a long code pasted back. The phone page has a box for
-  it: send it, and the code is typed into the console; press Enter there to
+- **Antigravity (`agy`)**, **Claude Code**, **Gemini CLI**, and **Pi** (via
+  `/login`) want an authorization code pasted back. The phone page has a box
+  for it: send it, and the code is typed into the console; press Enter there to
   use it.
 - **OpenCode** needs nothing pasted: its link carries a short code, and the
   page it opens shows it. The QR screen and the phone page show the same code,
   so you can check they match before you approve. This is the sign-in for an
   OpenCode account (Zen); for another provider's API key, run
   `opencode auth login`.
-- **Codex** works the other way round: the console has a one-time code that
-  you enter on the page the link opens. It is shown under the QR code and on
-  the phone page. Your ChatGPT account has to allow this first: turn on device
-  code sign-in for Codex in ChatGPT's security settings, or the sign-in page
-  refuses the code.
+- **Codex** and **GitHub Copilot** work the other way round: the console has a
+  one-time code that you enter on the page the link opens. It is shown under
+  the QR code and on the phone page. For Codex, your ChatGPT account has to
+  allow this first: turn on device code sign-in for Codex in ChatGPT's security
+  settings, or the sign-in page refuses the code.
 
-For those two the QR code closes by itself once the agent is signed in.
+For device-code sign-ins the QR code closes by itself once the agent is signed in.
 
 The page lives on this machine, on the local network, behind a random
 address; it serves one paste and stops. Pasted text never includes a newline,
@@ -120,11 +123,13 @@ it with `omarchy-rescue-share stop` when done.
 ### What the agents know
 
 Each agent reads `/usr/share/omarchy-rescue/AGENTS.md` (linked in as
-`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, and
-`~/.config/opencode/AGENTS.md`). It tells them where they are, how an Omarchy
-install is laid out (LUKS, Btrfs subvolumes, Limine, snapper), how to reach its
-journal and chroot into it, and to diagnose read-only first and never run
-anything destructive without a clear yes.
+`~/.gemini/config/AGENTS.md`, `~/.gemini/GEMINI.md`, `~/.claude/CLAUDE.md`,
+`~/.codex/AGENTS.md`, `~/.config/opencode/AGENTS.md`,
+`~/.copilot/copilot-instructions.md`, and `~/.pi/agent/AGENTS.md`). It tells
+them where they are, how an Omarchy install is laid out (LUKS, Btrfs
+subvolumes, Limine, snapper), how to reach its journal and chroot into it, and
+to diagnose read-only first and never run anything destructive without a clear
+yes.
 
 ## Building
 

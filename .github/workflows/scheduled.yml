@@ -90,7 +90,7 @@ jobs:
             echo
             git -C omarchy-iso log --format='- %s (%h)' "$OLD..$NEW"
             echo
-            echo "The ISO built from it booted and passed the smoke test (the rescue console is up; claude, codex and opencode start; the rescue helpers are installed)."
+            echo "The ISO built from it booted and passed the smoke test (the rescue console, iwd, Wi-Fi firmware, agents, and rescue helpers are all present)."
             echo "Download it from this run's artifacts to try it: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
             echo
             echo "Merging doesn't release anything. To release, commit hand-written notes and push a tag."

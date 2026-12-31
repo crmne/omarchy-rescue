@@ -13,13 +13,14 @@ A live Omarchy console with rescue tools and AI agents. Nothing here touches
 your disks until you ask it to.
 
   omarchy-rescue          menu of everything below
-  omarchy-rescue-keyboard change the keyboard layout (it starts as US)
+  omarchy-rescue-keyboard change the keyboard layout or variant (starts as US)
   impala                  connect to Wi-Fi (Ethernet just works)
   omarchy-rescue-mount    unlock and mount your Omarchy install at /mnt
   arch-chroot /mnt        run commands inside your installed system
   omarchy-rescue-share    drive this console from your phone's browser
-  omarchy-rescue-login    sign in to claude, codex, or opencode
-  claude  codex  opencode start an agent and describe what's broken
+  omarchy-rescue-login    sign in to an agent with a phone QR code
+  agy  claude  codex  opencode  copilot  gemini  pi
+                          start an agent and describe what's broken
 
   C-Space u               open the last link on screen on your phone
   C-Space o               open the menu in a new window
@@ -41,7 +42,7 @@ require_online() {
 update_agents() {
   require_online || return
   pacman -Sy --needed --noconfirm archlinux-keyring omarchy-keyring &&
-    pacman -S --noconfirm claude-code openai-codex-bin opencode
+    pacman -S --noconfirm antigravity-cli claude-code openai-codex opencode github-copilot-cli gemini-cli pi-coding-agent
 }
 
 chroot_installed() {
@@ -53,9 +54,13 @@ menu() {
   local choice
   while true; do
     choice=$(gum choose --header "Omarchy Rescue" \
+      "Start Antigravity (agy)" \
       "Start Claude Code" \
       "Start Codex" \
       "Start OpenCode" \
+      "Start GitHub Copilot" \
+      "Start Gemini CLI" \
+      "Start Pi" \
       "Sign in to an agent" \
       "Change the keyboard layout" \
       "Connect to Wi-Fi" \
@@ -66,9 +71,13 @@ menu() {
       "Exit to shell") || return 0
 
     case $choice in
+    "Start Antigravity (agy)") agy ;;
     "Start Claude Code") claude ;;
     "Start Codex") codex ;;
     "Start OpenCode") opencode ;;
+    "Start GitHub Copilot") copilot ;;
+    "Start Gemini CLI") NO_BROWSER=true gemini ;;
+    "Start Pi") pi ;;
     "Sign in to an agent") omarchy-rescue-login ;;
     "Change the keyboard layout") omarchy-rescue-keyboard ;;
     "Connect to Wi-Fi") impala ;;

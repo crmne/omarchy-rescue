@@ -5,15 +5,18 @@
 
 # Agents. bubblewrap is the sandbox Codex runs commands in: without it, it
 # asks before every command, even to look at a disk.
+antigravity-cli
 claude-code
-openai-codex-bin
+openai-codex
 opencode
+github-copilot-cli
+gemini-cli
+pi-coding-agent
 bubblewrap
 
-# Console: kmscon for real fonts and truecolor without a desktop, ttyd and
-# qrencode to hand the session to a phone, impala for Wi-Fi over iwd
-kmscon
-ttf-jetbrains-mono-nerd
+# Console: kmscon and ttf-jetbrains-mono-nerd-basic already come from
+# omarchy-iso's live package list; ttyd and qrencode hand the session to a
+# phone, impala handles Wi-Fi over iwd.
 ttyd
 qrencode
 impala
