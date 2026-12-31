@@ -44,31 +44,48 @@ done
 # Rescue packages join the live environment's package list, which also puts
 # them in the offline mirror mkarchiso installs the live root from.
 build=$ISO/builder/build-iso.sh
-anchor='printf '"'"'%s\n'"'"' "${arch_packages[@]}" >> "$build_cache_dir/packages.x86_64"'
+anchor='printf '"'"'%s\n'"'"' "${arch_packages[@]}" >> "$live_packages_file"'
 expect "$build" "$anchor"
 ANCHOR=$anchor awk '
   { print }
   $0 == ENVIRON["ANCHOR"] {
-    print "grep -hv '"'"'^#\\|^$'"'"' /configs/rescue.packages >> \"$build_cache_dir/packages.x86_64\""
-    print "sort -u -o \"$build_cache_dir/packages.x86_64\" \"$build_cache_dir/packages.x86_64\""
+    print "grep -hv '"'"'^#\\|^$'"'"' /configs/rescue.packages >> \"$live_packages_file\""
+    print "sort -u -o \"$live_packages_file\" \"$live_packages_file\""
   }
 ' "$build" >"$build.new"
 mv "$build.new" "$build"
 chmod +x "$build"
 expect "$build" "/configs/rescue.packages"
 
-# Until omacom/omarchy-iso#196 lands: arch-mact2 replaced apple-bcm-firmware
-# with apple-bcm-firmware-fetcher, and the stock build fails resolving the old
-# name. Same mapping as that PR; skipped once upstream carries it.
-if ! grep -q 'apple-bcm-firmware-fetcher' "$build"; then
-  sed -i "s|sed 's/^broadcom-wl\$/broadcom-wl-dkms/'|sed -e 's/^broadcom-wl\$/broadcom-wl-dkms/' -e 's/^apple-bcm-firmware\$/apple-bcm-firmware-fetcher/'|" "$build"
-  expect "$build" "apple-bcm-firmware-fetcher"
+# The stock installer drops iwd.service from live boot because it installs
+# offline. Omarchy Rescue needs iwd running for Wi-Fi (impala).
+iwd_drop='rm -rf "$build_cache_dir/airootfs/etc/systemd/system/multi-user.target.wants/iwd.service"'
+expect "$build" "$iwd_drop"
+sed -i 's|^rm -rf "\$build_cache_dir/airootfs/etc/systemd/system/multi-user.target.wants/iwd.service"$|# kept for Omarchy Rescue Wi-Fi (impala)|' "$build"
+expect "$build" "# kept for Omarchy Rescue Wi-Fi (impala)"
+
+# The stock installer strips all Wi-Fi and Bluetooth radio firmware from the
+# live root because it installs offline. Keep radio firmware for Omarchy Rescue
+# while still trimming datacenter NIC, camera, and ARM SoC firmware.
+customize=$CONFIGS/airootfs/root/customize_airootfs.sh
+expect "$customize" 'rm -rf "$fw"/intel/iwlwifi'
+expect "$customize" '"$fw"/dpaa2'
+awk '
+  /^  rm -rf "\$fw"\/intel\/iwlwifi/ { skipping = 1; print "  rm -rf \\"; next }
+  skipping && /"\$fw"\/dpaa2/ { skipping = 0 }
+  !skipping { print }
+' "$customize" >"$customize.new"
+mv "$customize.new" "$customize"
+chmod +x "$customize"
+if grep -q 'iwlwifi' "$customize"; then
+  fail "radio firmware trimming still removes iwlwifi in ${customize#"$ISO"/}"
 fi
+expect "$customize" '"$fw"/dpaa2'
 
 # The installer wizard must not start in a rescue boot, even on the fallback
 # console where tty1 autologs in the way it does for an install.
 script=$CONFIGS/airootfs/root/.automated_script.sh
-anchor='[[ $(tty) == /dev/tty1 ]] || exit 0'
+anchor='[[ $(tty) == /dev/tty1 || ${OMARCHY_KMSCON:-} == 1 ]] || exit 0'
 expect "$script" "$anchor"
 ANCHOR=$anchor awk '
   { print }
@@ -103,31 +120,32 @@ expect "$profile" "iso_name=\"$iso_name\""
 expect "$profile" '["/usr/local/bin/omarchy-rescue"]="0:0:755"'
 
 # GRUB (UEFI, and loopback for Ventoy-style boots): add two rescue entries,
-# cloned from the stock Omarchy entry so they boot the same kernel with the
+# cloned from the stock Install entry so they boot the same kernel with the
 # same arguments, make rescue the default, and show the menu. Rescue-only drops
 # the installer's own entries.
 add_grub_entries() {
   local cfg=$1
-  expect "$cfg" 'menuentry "Omarchy (%ARCH%, ${archiso_platform})"'
+  expect "$cfg" 'menuentry "Install"'
   awk -v rescue="$RESCUE_ARGS" -v basic="$RESCUE_BASIC_ARGS" -v rescue_only="$RESCUE_ONLY" '
     function emit(title, id, args, drop_splash,   i, line) {
       for (i = 1; i <= n; i++) {
         line = block[i]
         if (i == 1) {
-          sub(/menuentry "Omarchy \(/, "menuentry \"" title " (", line)
+          sub(/menuentry "Install"/, "menuentry \"" title "\"", line)
           sub(/--id .archlinux./, "--id '"'"'" id "'"'"'", line)
         }
         if (line ~ /^[[:space:]]*linux /) {
-          if (drop_splash) gsub(/ quiet splash/, "", line)
+          if (drop_splash) {
+            gsub(/%BOOT_SPLASH_KERNEL_OPTIONS%/, "", line)
+            gsub(/ quiet splash/, "", line)
+          }
           line = line " " args
         }
         print line
       }
       print ""
     }
-    /^menuentry "Omarchy \(/ && !done { collecting = 1 }
-    rescue_only && /^menuentry "Omarchy with speakup/ { skipping = 1 }
-    skipping { if (/^}/) { skipping = 0; getline } next }
+    /^menuentry "Install"/ && !done { collecting = 1 }
     collecting { block[++n] = $0 }
     !collecting { print }
     collecting && /^}/ {
@@ -148,12 +166,26 @@ add_grub_entries() {
   expect "$cfg" "$RESCUE_ARGS"
   expect "$cfg" "default=omarchy-rescue"
   expect "$cfg" "timeout=10"
-  if [[ -n $RESCUE_ONLY ]] && grep -q -- "--id 'archlinux" "$cfg"; then
+  if [[ -n $RESCUE_ONLY ]] && grep -q -- "--id 'archlinux'" "$cfg"; then
     fail "installer entries left in ${cfg#"$ISO"/} for a rescue-only ISO"
   fi
 }
 add_grub_entries "$CONFIGS/grub/grub.cfg"
 add_grub_entries "$CONFIGS/grub/loopback.cfg"
+
+# Widen the GRUB theme's boot menu so "Omarchy Rescue, basic console" fits
+# without clipping, and add a row when the Install entry stays alongside.
+grub_theme=$CONFIGS/grub/themes/omarchy/theme.txt
+if [[ -f $grub_theme ]]; then
+  sed -i \
+    -e 's/^    left = 50%-150$/    left = 50%-280/' \
+    -e 's/^    width = 300$/    width = 560/' \
+    "$grub_theme"
+  if [[ -z $RESCUE_ONLY ]]; then
+    sed -i 's/^    height = 84$/    height = 126/' "$grub_theme"
+  fi
+  expect "$grub_theme" "width = 560"
+fi
 
 # Syslinux (BIOS): the same two entries ahead of the installer (or alone, for
 # rescue-only), rescue default.
@@ -161,6 +193,7 @@ syslinux=$CONFIGS/syslinux/archiso_sys-linux.cfg
 append=$(awk '/^LABEL arch64$/ { found = 1 } found && /^APPEND / { sub(/^APPEND /, ""); print; exit }' "$syslinux")
 [[ -n $append ]] || fail "no APPEND line for LABEL arch64 in ${syslinux#"$ISO"/}"
 kernel_lines=$(awk '/^LABEL arch64$/ { found = 1 } found && /^(LINUX|INITRD) / { print } found && /^APPEND / { exit }' "$syslinux")
+basic_append=$(sed -E 's/ (quiet|loglevel=[^ ]+|systemd\.show_status=[^ ]+|rd\.udev\.log_level=[^ ]+|vt\.global_cursor_default=[^ ]+)//g' <<<"$append")
 {
   cat <<CFG
 LABEL omarchyrescue
@@ -177,13 +210,16 @@ Boot Omarchy Rescue on the plain text console, for displays kmscon can't drive.
 ENDTEXT
 MENU LABEL Omarchy Rescue, ^basic console (x86_64, BIOS)
 $kernel_lines
-APPEND ${append/ quiet splash/} $RESCUE_BASIC_ARGS
+APPEND $basic_append $RESCUE_BASIC_ARGS
 
 CFG
   [[ -n $RESCUE_ONLY ]] || cat "$syslinux"
 } >"$syslinux.new"
 mv "$syslinux.new" "$syslinux"
-sed -i 's/^DEFAULT arch64$/DEFAULT omarchyrescue/' "$CONFIGS/syslinux/archiso_sys.cfg"
+sed -i \
+  -e 's/^DEFAULT arch64$/DEFAULT omarchyrescue/' \
+  -e 's/^TIMEOUT 1$/TIMEOUT 100/' \
+  "$CONFIGS/syslinux/archiso_sys.cfg"
 expect "$syslinux" "LABEL omarchyrescuebasic"
 expect "$CONFIGS/syslinux/archiso_sys.cfg" "DEFAULT omarchyrescue"
 

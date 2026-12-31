@@ -53,18 +53,6 @@ docker version &>/dev/null || DOCKER=(sudo docker)
 
 if [[ -n $with_installer ]]; then
   "$ROOT/builder/apply-rescue.sh" "$BUILD"
-
-  host_cache='  DOCKER_ARGS+=(-v "/var/cache/pacman/pkg:/var/cache/pacman/pkg")'
-  grep -qxF "$host_cache" "$BUILD/bin/omarchy-iso-make" || {
-    echo "omarchy-iso-make no longer mounts the host pacman cache the way this expects" >&2
-    exit 1
-  }
-  HOST_CACHE=$host_cache awk '$0 == ENVIRON["HOST_CACHE"] { print "  :"; next } { print }' \
-    "$BUILD/bin/omarchy-iso-make" >"$BUILD/bin/omarchy-iso-make.new"
-  mv "$BUILD/bin/omarchy-iso-make.new" "$BUILD/bin/omarchy-iso-make"
-  chmod +x "$BUILD/bin/omarchy-iso-make"
-  bash -n "$BUILD/bin/omarchy-iso-make"
-
   (cd "$BUILD" && ./bin/omarchy-iso-make "${iso_make_args[@]}")
 else
   "$ROOT/builder/apply-rescue.sh" --rescue-only "$BUILD"
