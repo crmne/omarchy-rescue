@@ -65,13 +65,19 @@ sed -i 's|^rm -rf "\$build_cache_dir/airootfs/etc/systemd/system/multi-user.targ
 expect "$build" "# kept for Omarchy Rescue Wi-Fi (impala)"
 
 # The stock installer strips all Wi-Fi and Bluetooth radio firmware from the
-# live root because it installs offline. Keep radio firmware for Omarchy Rescue
-# while still trimming datacenter NIC, camera, and ARM SoC firmware.
+# live root because it installs offline. Keep Wi-Fi firmware for Omarchy Rescue
+# while still trimming Bluetooth, audio DSP, datacenter NIC, camera, and ARM
+# SoC firmware.
 customize=$CONFIGS/airootfs/root/customize_airootfs.sh
 expect "$customize" 'rm -rf "$fw"/intel/iwlwifi'
 expect "$customize" '"$fw"/dpaa2'
 awk '
-  /^  rm -rf "\$fw"\/intel\/iwlwifi/ { skipping = 1; print "  rm -rf \\"; next }
+  /^  rm -rf "\$fw"\/intel\/iwlwifi/ {
+    skipping = 1
+    print "  rm -rf \"$fw\"/intel/ibt-* \"$fw\"/rtl_bt \"$fw\"/ar3k \\"
+    print "    \"$fw\"/cirrus \"$fw\"/ti \"$fw\"/sdca \"$fw\"/intel/vpu \"$fw\"/intel/ish \"$fw\"/intel/qat \\"
+    next
+  }
   skipping && /"\$fw"\/dpaa2/ { skipping = 0 }
   !skipping { print }
 ' "$customize" >"$customize.new"

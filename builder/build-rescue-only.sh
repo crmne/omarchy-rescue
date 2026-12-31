@@ -51,8 +51,17 @@ echo "$OMARCHY_MIRROR" >"$profile/airootfs/root/omarchy_mirror"
 
 # Live kernel mkinitcpio preset: linux-omarchy alongside linux-t2, dropping
 # releng's stock linux preset so mkinitcpio doesn't look for vmlinuz-linux.
+# Compress both live initramfses with xz (smaller than zstd and avoids the
+# kernel's 8 MiB zstd initramfs window limit at -19) and drop PXE/plymouth/try
+# hooks unused by the rescue-only ISO.
 cp "/builder/${OMARCHY_KERNEL}.preset" "$profile/airootfs/etc/mkinitcpio.d/${OMARCHY_KERNEL}.preset"
 rm -f "$profile/airootfs/etc/mkinitcpio.d/linux.preset"
+cat >"$profile/airootfs/etc/mkinitcpio.conf.d/archiso.conf" <<'EOF'
+MODULES=(loop)
+HOOKS=(base udev microcode modconf memdisk archiso archiso_loop_mnt block filesystems keyboard)
+COMPRESSION="xz"
+COMPRESSION_OPTIONS=(-T0)
+EOF
 
 # Resolve GRUB platform markers and kernel options the same way build-iso.sh does.
 boot_splash_kernel_options="quiet loglevel=3 systemd.show_status=false rd.udev.log_level=3 vt.global_cursor_default=0 disablehooks=plymouth plymouth.enable=0 "
@@ -70,7 +79,7 @@ done
 theme_pkg_dir=/tmp/rescue-theme-pkg
 rm -rf "$theme_pkg_dir"
 mkdir -p "$theme_pkg_dir"
-pacman --config "/configs/$online_conf" --noconfirm --cachedir "$theme_pkg_dir" -Sw "$OMARCHY_SETTINGS_PACKAGE"
+pacman --config "/configs/$online_conf" --noconfirm --cachedir "$theme_pkg_dir" -Swdd "$OMARCHY_SETTINGS_PACKAGE"
 settings_archive=$(find "$theme_pkg_dir" -maxdepth 1 -name "$OMARCHY_SETTINGS_PACKAGE-[0-9]*.pkg.tar.*" ! -name '*.sig' | head -n1)
 [[ -n $settings_archive ]] || { echo "ERROR: could not download $OMARCHY_SETTINGS_PACKAGE for boot menu theme" >&2; exit 1; }
 build_grub_theme "$profile/grub/themes/omarchy" "$settings_archive"
@@ -80,12 +89,7 @@ rm -rf "$theme_pkg_dir"
 # The live system's own packages: releng's, the x86_64 ones build-iso.sh adds
 # for the live environment (read from it so the two can't drift), and the
 # rescue set.
-x86_arch_packages=$(awk '
-  /^if \[\[ \$OMARCHY_ARCH == aarch64 \]\]; then/ { in_arch = 1; next }
-  in_arch && /^else$/ { in_x86 = 1; next }
-  in_x86 && /^fi$/ { exit }
-  in_x86 && /^[[:space:]]*arch_packages=/ { sub(/^[[:space:]]*/, ""); print; exit }
-' /builder/build-iso.sh)
+x86_arch_packages=$(awk '/^[[:space:]]*arch_packages=.*linux-t2/ { sub(/^[[:space:]]*/, ""); print; exit }' /builder/build-iso.sh)
 [[ -n $x86_arch_packages ]] || { echo "ERROR: could not read x86_64 arch_packages from /builder/build-iso.sh" >&2; exit 1; }
 eval "$x86_arch_packages"
 {
@@ -93,8 +97,63 @@ eval "$x86_arch_packages"
   grep -hv '^#\|^$' /configs/rescue.packages
 } >>"$profile/packages.x86_64"
 # Drop stock linux (live ISO boots linux-omarchy or linux-t2), broadcom-wl
-# (hard-depends on stock linux), and releng's extra boot menu payloads.
-sed -i -E '/^(linux|broadcom-wl|memtest86\+|memtest86\+-efi|edk2-shell)$/d' "$profile/packages.x86_64"
+# (hard-depends on stock linux), releng's extra boot menu payloads, and
+# installer/desktop/legacy releng packages unused in the rescue console so all
+# 7 agents, both kernels, and Wi-Fi firmware fit under GitHub's 2 GiB limit.
+rescue_excludes=(
+  linux
+  broadcom-wl
+  memtest86+
+  memtest86+-efi
+  edk2-shell
+  archinstall
+  noto-fonts-cjk
+  linux-firmware-marvell
+  sof-firmware
+  alsa-utils
+  brltty
+  espeakup
+  livecd-sounds
+  cloud-init
+  man-db
+  man-pages
+  vim
+  screen
+  grml-zsh-config
+  lynx
+  irssi
+  lftp
+  mc
+  darkhttpd
+  open-vm-tools
+  virtualbox-guest-utils-nox
+  hyperv
+  modemmanager
+  wpa_supplicant
+  wireless_tools
+  wvdial
+  pptpclient
+  xl2tpd
+  vpnc
+  openconnect
+  linux-atm
+  openpgp-card-tools
+  sequoia-sq
+  pcsclite
+  bolt
+  refind
+  plymouth
+  nfs-utils
+  open-iscsi
+  nbd
+  mkinitcpio-nfs-utils
+  dnsmasq
+  openvpn
+  qemu-guest-agent
+)
+for excluded in "${rescue_excludes[@]}"; do
+  sed -i "\\|^${excluded//+/[+]}$|d" "$profile/packages.x86_64"
+done
 sort -u -o "$profile/packages.x86_64" "$profile/packages.x86_64"
 
 # Install from the online repos, and leave the live system pointed at them.
@@ -104,6 +163,10 @@ sed -i \
   -e "s/^pacman_conf=.*/pacman_conf=\"$online_conf\"/" \
   -e '\|"/var/cache/omarchy/mirror/offline/"|d' \
   "$profile/profiledef.sh"
+# Rescue-only carries several large standalone agent binaries and must stay
+# under GitHub Releases' 2 GiB asset limit; xz with the x86 BCJ filter shrinks
+# those ELF binaries substantially compared to zstd.
+printf '%s\n' "airootfs_image_tool_options=('-comp' 'xz' '-Xbcj' 'x86' '-b' '1M')" >>"$profile/profiledef.sh"
 cp "$profile/$online_conf" "$profile/airootfs/etc/pacman.conf"
 
 mkarchiso -v -w "$profile/work/" -o /out/ "$profile/"
