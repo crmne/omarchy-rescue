@@ -1,21 +1,59 @@
 #!/bin/bash
 
 # Change the console's keyboard layout. The rescue console starts with a US
-# layout; this switches it to another XKB layout and restarts the console with
-# it. The tmux session, and everything running in it, carries on.
+# layout; this switches it to another XKB layout (and optional variant, such as
+# dvorak or colemak) and restarts the console with it. The tmux session, and
+# everything running in it, carries on.
 #
-#   omarchy-rescue-keyboard                    pick a layout from a list
+#   omarchy-rescue-keyboard                    pick a layout or variant from a list
 #   omarchy-rescue-keyboard de                 a layout by name
-#   omarchy-rescue-keyboard de nodeadkeys      a layout and one of its variants
+#   omarchy-rescue-keyboard us dvorak          a layout and one of its variants
 
 set -euo pipefail
 
 conf=/etc/kmscon/kmscon.conf
+evdev_lst=/usr/share/X11/xkb/rules/evdev.lst
 layout=${1:-}
 variant=${2:-}
 
+list_layouts_and_variants() {
+  awk '
+    /^! layout$/  { section = "layout"; next }
+    /^! variant$/ { section = "variant"; next }
+    /^!/          { section = ""; next }
+    section == "layout" && /^[[:space:]]+[A-Za-z0-9_-]+[[:space:]]+/ {
+      code = $1
+      sub(/^[[:space:]]+[^[:space:]]+[[:space:]]+/, "")
+      printf "%-24s %s\n", code, $0
+    }
+    section == "variant" && /^[[:space:]]+[A-Za-z0-9_-]+[[:space:]]+[A-Za-z0-9_-]+:/ {
+      var = $1
+      lay = $2
+      sub(/:$/, "", lay)
+      sub(/^[[:space:]]+[^[:space:]]+[[:space:]]+[^[:space:]]+[[:space:]]+/, "")
+      printf "%-24s %s\n", lay " (" var ")", $0
+    }
+  ' "$evdev_lst"
+}
+
 if [[ -z $layout ]]; then
-  layout=$(localectl list-x11-keymap-layouts | gum filter --placeholder "Keyboard layout: de, fr, it, gb, es, ...") || exit 0
+  if [[ -r $evdev_lst ]]; then
+    choice=$(list_layouts_and_variants | gum filter --placeholder "Keyboard layout or variant: dvorak, colemak, de, fr, gb, ...") || exit 0
+    if [[ $choice =~ ^([A-Za-z0-9_-]+)[[:space:]]+\(([A-Za-z0-9_-]+)\) ]]; then
+      layout=${BASH_REMATCH[1]}
+      variant=${BASH_REMATCH[2]}
+    else
+      layout=${choice%% *}
+      variant=""
+    fi
+  else
+    layout=$(localectl list-x11-keymap-layouts | gum filter --placeholder "Keyboard layout: us, de, fr, it, gb, es, ...") || exit 0
+    variants=$(localectl list-x11-keymap-variants "$layout" 2>/dev/null || true)
+    if [[ -n $variants ]]; then
+      variant=$(printf '(default)\n%s\n' "$variants" | gum filter --placeholder "Variant for $layout (dvorak, colemak, nodeadkeys, ...)") || exit 0
+      [[ $variant == "(default)" ]] && variant=""
+    fi
+  fi
 fi
 
 if ! localectl list-x11-keymap-layouts | grep -qx -- "$layout"; then
@@ -31,9 +69,13 @@ sed -i '/^xkb-layout=/d; /^xkb-variant=/d' "$conf"
 echo "xkb-layout=$layout" >>"$conf"
 [[ -n $variant ]] && echo "xkb-variant=$variant" >>"$conf"
 
-# The basic console uses the kernel's keymaps, which mostly share the layout's
-# name. Where one doesn't exist, that console stays as it is.
-loadkeys "$layout" &>/dev/null || true
+# The basic console uses the kernel's keymaps, which mostly share the layout or
+# variant name (e.g. dvorak, de). Where none exists, that console stays as it is.
+if [[ -n $variant ]]; then
+  loadkeys "${layout}-${variant}" &>/dev/null || loadkeys "$variant" &>/dev/null || loadkeys "$layout" &>/dev/null || true
+else
+  loadkeys "$layout" &>/dev/null || true
+fi
 
 if systemctl is-active --quiet omarchy-rescue-console; then
   gum style --foreground 4 "Switching the console to ${layout}${variant:+ ($variant)}..."
